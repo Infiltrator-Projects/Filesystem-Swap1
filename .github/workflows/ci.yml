@@ -5,7 +5,7 @@ on:
   pull_request:
 jobs:
   swap-so:
-    runs-on: ubuntu-24.04
+    runs-on: [self-hosted, Linux, X64, linux-native]
     steps:
       - uses: actions/checkout@v4
       - name: Build SWAP.so using pinned Libraries Common
@@ -38,3 +38,4 @@ jobs:
         with:
           name: SWAP-so
           path: build/SWAP.so
+    if: ${{ ((github.event_name != 'pull_request' && github.event_name != 'pull_request_target') || github.event.pull_request.head.repo.full_name == github.repository) }}
