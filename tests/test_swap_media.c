@@ -279,7 +279,7 @@ int main(int argc,char **argv)
     MUST(symbol && sizeof(entry)==sizeof(symbol));
     memcpy(&entry,&symbol,sizeof(entry));
     const IfsFsModuleApiV2 *api=entry();
-    MUST(ifs_fs_api_v2_valid(api,"swap") && api->runtime_profiles==IFS_FS_PROFILE_HOSTED);
+    MUST(ifs_fs_api_v2_valid(api,"swap") && api->runtime_profiles==(IFS_FS_PROFILE_HOSTED | IFS_FS_PROFILE_FREESTANDING | IFS_FS_PROFILE_FIRMWARE));
     media=ifs_fs_volume_media_v2(api);
     core=(const void *)ifs_fs_group_v2(api,IFS_FS_GROUP_CORE);
     MUST(media && media->media_capabilities==IFS_FS_MEDIA_ALL && core->header.capabilities==IFS_FS_CORE_PROBE);

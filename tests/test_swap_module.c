@@ -80,7 +80,7 @@ int main(int argc, char **argv)
     volume=(const IfsFsVolumeOpsV2 *)ifs_fs_group_v2(api,IFS_FS_GROUP_VOLUME);
     CHECK(core && volume && core->probe && volume->format);
     /* This is not a bootable volume: no mount, namespace or file callbacks. */
-    CHECK(api->runtime_profiles == IFS_FS_PROFILE_HOSTED);
+    CHECK(api->runtime_profiles == (IFS_FS_PROFILE_HOSTED | IFS_FS_PROFILE_FREESTANDING | IFS_FS_PROFILE_FIRMWARE));
     CHECK(core->header.capabilities == IFS_FS_CORE_PROBE);
     CHECK(!core->mount && !core->unmount && !core->stat &&
           !core->directory_entry && !core->read && !core->write);

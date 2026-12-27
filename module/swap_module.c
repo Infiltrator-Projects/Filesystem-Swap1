@@ -5,7 +5,7 @@
  */
 #include "swap_internal.h"
 #include <infiltratr/filesystem_format_choices_v2.h>
-#include <stdio.h>
+#include <string.h>
 
 static const IfsFsCoreOpsV2 core = {
     .header = {IFS_FS_GROUP_ABI_V2, sizeof(IfsFsCoreOpsV2),
@@ -67,7 +67,14 @@ static int format_choice(uint32_t index, IfsFsFormatChoiceV2 *choice)
             .maximum_bytes = capacity + page - 512
         }
     };
-    snprintf(choice->name, sizeof(choice->name), "%s, %u KiB pages", layouts[layout].name, page / 1024);
+    static const char *const sizes[] = {", 4 KiB pages", ", 8 KiB pages",
+        ", 16 KiB pages", ", 32 KiB pages", ", 64 KiB pages"};
+    const char *suffix = sizes[index % 5];
+    size_t prefix_bytes = strlen(layouts[layout].name);
+    size_t suffix_bytes = strlen(suffix) + 1;
+    if (prefix_bytes + suffix_bytes > sizeof(choice->name)) return IFS_FS_INVALID;
+    memcpy(choice->name, layouts[layout].name, prefix_bytes);
+    memcpy(choice->name + prefix_bytes, suffix, suffix_bytes);
     return IFS_FS_OK;
 }
 
@@ -100,7 +107,7 @@ static const IfsFsGroupHeaderV2 *group(uint32_t id,
 }
 static const IfsFsModuleApiV2 api = {
     IFS_FS_COMMON_ABI_V2, sizeof(IfsFsModuleApiV2), "swap",
-    IFS_FS_PROFILE_HOSTED,
+    (IFS_FS_PROFILE_HOSTED | IFS_FS_PROFILE_FREESTANDING | IFS_FS_PROFILE_FIRMWARE),
     IFS_FS_GROUP_BIT(IFS_FS_GROUP_CORE) |
         IFS_FS_GROUP_BIT(IFS_FS_GROUP_VOLUME) |
         IFS_FS_GROUP_BIT(IFS_FS_GROUP_FORMAT_PROFILE),

@@ -19,7 +19,19 @@ add_library(swap-driver SHARED module/swap_module.c module/swap_header.c module/
 set_target_properties(swap-driver PROPERTIES PREFIX "" OUTPUT_NAME "SWAP" SUFFIX ".so"
     C_VISIBILITY_PRESET hidden)
 target_compile_definitions(swap-driver PRIVATE _GNU_SOURCE _FILE_OFFSET_BITS=64)
-target_link_libraries(swap-driver PRIVATE InfiltratrCommon::Common)
+# One standalone Common V2 ELF. Boot supplies a read-only host at run time.
+target_sources(swap-driver PRIVATE module/standalone.c)
+set_source_files_properties(module/standalone.c PROPERTIES COMPILE_OPTIONS "-fno-lto")
+set_target_properties(swap-driver PROPERTIES NO_SONAME TRUE)
+target_include_directories(swap-driver PRIVATE "${infiltratr_common_SOURCE_DIR}/include")
+target_compile_options(swap-driver PRIVATE -ffunction-sections -fdata-sections -fvisibility=hidden
+  -ffreestanding -fno-builtin -fno-stack-protector -fno-tree-loop-distribute-patterns -mno-red-zone -mgeneral-regs-only -fcf-protection=none -U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=0)
+target_link_options(swap-driver PRIVATE
+  -ffreestanding -fno-builtin -fno-stack-protector -fno-tree-loop-distribute-patterns -mno-red-zone -mgeneral-regs-only -fcf-protection=none -U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=0
+  -nostdlib -Wl,-Bsymbolic,-z,defs,-z,noexecstack,-z,relro,-z,now,-z,nopack-relative-relocs,-z,max-page-size=4096 -Wl,--gc-sections)
+add_custom_command(TARGET swap-driver POST_BUILD
+  COMMAND bash "${CMAKE_CURRENT_SOURCE_DIR}/tests/check-single-driver.sh" "$<TARGET_FILE:swap-driver>"
+  VERBATIM)
 if(BUILD_TESTING)
     find_package(Threads REQUIRED)
     add_executable(swap-media-test tests/test_swap_media.c)
