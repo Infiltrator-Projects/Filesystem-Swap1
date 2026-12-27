@@ -275,9 +275,24 @@ int main(int argc, char **argv)
     host.volume_bytes=1048576;
     host.random_bytes=NULL;
     const uint32_t legacy=UINT32_C(0x80000000);
+    /* Multiple word layouts fit this historical bitmap. A probe must
+     * preserve ambiguity. Only the independent producer record identifies
+     * the original little-endian layout. Never edit an unqualified bitmap. */
+    const uint32_t ambiguous=UINT32_C(0x08000000);
+    const IfsFsVolumeMediaOpsV2 *history=ifs_fs_volume_media_v2(api);
+    CHECK(history && history->inspect && history->retire);
     for (uint32_t sector=512;sector<=4096;sector*=2) {
         host.logical_sector_bytes=sector;
-        CHECK(core->probe(&host,&variant)==IFS_FS_OK && variant==(legacy|4096u));
+        CHECK(core->probe(&host,&variant)==IFS_FS_OK && variant==(legacy|ambiguous|4096u));
+        IfsFsMediaInfoV2 state={.structure_bytes=sizeof(state)};
+        IfsFsMediaTargetV2 guessed={&host,variant};
+        CHECK(history->inspect(&guessed,&state)==IFS_FS_UNSUPPORTED);
+        CHECK(history->retire(&guessed,4096u,4096u)==IFS_FS_UNSUPPORTED);
+        CHECK(pread(fd,after,sizeof(after),0)==(ssize_t)sizeof(after));
+        CHECK(!memcmp(after,before,sizeof(after)));
+        IfsFsMediaTargetV2 known={&host,legacy|4096u};
+        CHECK(history->inspect(&known,&state)==IFS_FS_OK);
+        CHECK(state.unit_bytes==4096u && state.managed_bytes==224u*4096u);
     }
     CHECK(volume->format(&host,legacy|4096u,"NO_LABEL",0u)==IFS_FS_UNSUPPORTED);
     CHECK(pread(fd,after,sizeof(after),0)==(ssize_t)sizeof(after));
