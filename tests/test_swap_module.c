@@ -274,61 +274,13 @@ int main(int argc, char **argv)
     CHECK(pwrite(fd,before,sizeof(before),0)==(ssize_t)sizeof(before));
     host.volume_bytes=1048576;
     host.random_bytes=NULL;
-    const uint32_t legacy=UINT32_C(0x80000000);
-    /* Multiple word layouts fit this historical bitmap. A probe must
-     * preserve ambiguity. Only the independent producer record identifies
-     * the original little-endian layout. Never edit an unqualified bitmap. */
-    const uint32_t ambiguous=UINT32_C(0x08000000);
-    const IfsFsVolumeMediaOpsV2 *history=ifs_fs_volume_media_v2(api);
-    CHECK(history && history->inspect && history->retire);
-    for (uint32_t sector=512;sector<=4096;sector*=2) {
-        host.logical_sector_bytes=sector;
-        CHECK(core->probe(&host,&variant)==IFS_FS_OK && variant==(legacy|ambiguous|4096u));
-        IfsFsMediaInfoV2 state={.structure_bytes=sizeof(state)};
-        IfsFsMediaTargetV2 guessed={&host,variant};
-        CHECK(history->inspect(&guessed,&state)==IFS_FS_UNSUPPORTED);
-        CHECK(history->retire(&guessed,4096u,4096u)==IFS_FS_UNSUPPORTED);
-        CHECK(pread(fd,after,sizeof(after),0)==(ssize_t)sizeof(after));
-        CHECK(!memcmp(after,before,sizeof(after)));
-        IfsFsMediaTargetV2 known={&host,legacy|4096u};
-        CHECK(history->inspect(&known,&state)==IFS_FS_OK);
-        CHECK(state.unit_bytes==4096u && state.managed_bytes==224u*4096u);
-    }
-    CHECK(volume->format(&host,legacy|4096u,"NO_LABEL",0u)==IFS_FS_UNSUPPORTED);
+    CHECK(core->probe(&host,&variant)==IFS_FS_NOT_FOUND && variant==0);
+    CHECK(volume->format(&host,UINT32_C(0x80001000),"",0)==IFS_FS_UNSUPPORTED);
     CHECK(pread(fd,after,sizeof(after),0)==(ssize_t)sizeof(after));
     CHECK(!memcmp(after,before,sizeof(after)));
-    for (unsigned i=0;i<sizeof(sizes)/sizeof(sizes[0]);++i) {
-        uint8_t header[65536];
-        const uint32_t page=sizes[i];
-        CHECK(volume->format(&host,legacy|page,"",0u)==IFS_FS_OK);
-        CHECK(core->probe(&host,&variant)==IFS_FS_OK && variant==(legacy|page));
-        CHECK(pread(fd,header,page,0)==(ssize_t)page);
-        CHECK(!memcmp(header+page-10u,"SWAP-SPACE",10));
-        uint32_t usable=0;
-        for (uint32_t bit=0;bit<(page-10u)*8u;++bit) {
-            const int set=(header[bit/8u]>>(bit%8u))&1u;
-            CHECK(set==(bit>0u && bit<host.volume_bytes/page));
-            usable+=(uint32_t)set;
-        }
-        CHECK(usable+1==host.volume_bytes/page);
-    }
-    uint8_t invalid=0xff;
-    CHECK(pwrite(fd,&invalid,1,0)==1 && core->probe(&host,&variant)==IFS_FS_CORRUPT);
-    invalid=0xfe;
-    CHECK(pwrite(fd,&invalid,1,0)==1);
-    invalid=1;
-    CHECK(pwrite(fd,&invalid,1,32)==1 && core->probe(&host,&variant)==IFS_FS_CORRUPT);
-    invalid=0;
-    CHECK(pwrite(fd,&invalid,1,32)==1 && core->probe(&host,&variant)==IFS_FS_OK);
-    host.volume_bytes=((uint64_t)(4096u-10u)*8u+1u)*4096u;
-    CHECK(volume->format(&host,legacy|4096u,"",0u)==IFS_FS_UNSUPPORTED);
-    host.volume_bytes=1048576u;
     host.random_bytes=secure_entropy;
     CHECK(volume->format(&host,8192u,"CURRENT",0u)==IFS_FS_OK);
     CHECK(core->probe(&host,&variant)==IFS_FS_OK && variant==8192u);
-    /* Drive the size-negotiated offline tail through the production DSO.
-     * The independent v0 fixture above also establishes its original slot
-     * map, including the final clear bitmap bytes beyond page 223. */
     const IfsFsVolumeMediaOpsV2 *media = ifs_fs_volume_media_v2(api);
     CHECK(media && media->media_capabilities == IFS_FS_MEDIA_ALL);
     IfsFsMediaTargetV2 target = {&host, 0};

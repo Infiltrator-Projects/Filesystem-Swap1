@@ -163,16 +163,7 @@ static void test_legacy_is_not_misparsed(void)
 
     LdSwapSummary summary;
     char error[256];
-    CHECK(ld_swap_read_summary(path, &summary, error, sizeof(error)) == 0);
-    CHECK(summary.format == LD_SWAP_FORMAT_LEGACY);
-    CHECK(summary.version == 0U && summary.page_size == TEST_PAGE);
-    CHECK(strcmp(ld_swap_format_name(&summary), "linux-v0-legacy") == 0);
-    CHECK(summary.last_page == 19u && summary.filesystem_pages == 20u);
-    CHECK(summary.usable_pages == 18u && summary.bad_page_count == 1u);
-    CHECK(summary.bad_pages[0] == 5u);
-    CHECK(strcmp(ld_swap_byte_order_name(&summary), "unknown") == 0);
-    CHECK(!summary.uuid_present && summary.label_length == 0u);
-    ld_swap_summary_destroy(&summary);
+    CHECK(ld_swap_read_summary(path, &summary, error, sizeof(error)) != 0);
     (void)unlink(path);
 }
 

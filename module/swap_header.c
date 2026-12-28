@@ -27,9 +27,7 @@ static int valid_variant(uint32_t v)
 {
     uint32_t page = v & ~SWAP_LAYOUT_BITS, flags = v & SWAP_LAYOUT_BITS;
     return page >= SWAP_MIN_PAGE && page <= SWAP_MAX_PAGE && !(page & (page - 1u)) &&
-           (flags == 0 || flags == SWAP_BIG || flags == SWAP_V0 ||
-            flags == (SWAP_V0 | SWAP_BE32) || flags == (SWAP_V0 | SWAP_BE64) ||
-            flags == (SWAP_V0 | SWAP_AMBIGUOUS));
+           (flags == 0 || flags == SWAP_BIG);
 }
 
 uint32_t swap_word(const SwapArea *a, const uint8_t *p)
@@ -78,76 +76,6 @@ static int parse_current(SwapArea *a)
     return a->bad_count < a->last ? IFS_FS_OK : IFS_FS_CORRUPT;
 }
 
-/* Historic Linux numbers bits in native words. Little-endian 32/64-bit
- * words give the same bytes. Big-endian words reverse the byte index within
- * each 4- or 8-byte word. Never interpret the signature as bitmap bytes. */
-uint32_t swap_bitmap_limit(const SwapArea *a)
-{
-    return (a->page - SWAP_MAGIC) * 8u;
-}
-
-int swap_available(const SwapArea *a, uint32_t n)
-{
-    uint32_t byte = swap_bitmap_byte(n, a->bitmap_xor);
-    return byte < a->page - SWAP_MAGIC && ((a->header[byte] >> (n % 8u)) & 1);
-}
-
-void swap_bit(SwapArea *a, uint32_t n, int usable)
-{
-    uint32_t byte = swap_bitmap_byte(n, a->bitmap_xor);
-    uint8_t bit = (uint8_t)(1u << (n % 8u));
-    if (byte >= a->page - SWAP_MAGIC) return;
-    if (usable) a->header[byte] |= bit;
-    else a->header[byte] &= (uint8_t)~bit;
-}
-
-static int bitmap_geometry(const SwapArea *a, uint32_t *last, uint32_t *good)
-{
-    *last = *good = 0;
-    if (swap_available(a, 0)) return 0;
-    uint64_t slots = a->host->volume_bytes / a->page;
-    for (uint32_t n = 1; n < swap_bitmap_limit(a); ++n) {
-        if (!swap_available(a, n)) continue;
-        if (n >= slots) return 0;
-        *last = n;
-        ++*good;
-    }
-    return *good != 0;
-}
-
-static int parse_bitmap(SwapArea *a, uint32_t hint, int recognition)
-{
-    const uint32_t layouts[] = {SWAP_V0, SWAP_V0 | SWAP_BE32, SWAP_V0 | SWAP_BE64};
-    const uint32_t masks[] = {0, 3, 7};
-    uint32_t selected = 0, chosen_xor = 0;
-    /* An ambiguous CORE.PROBE result is not an explicit producer hint.
-     * Round-tripping that result through a generic consumer must never
-     * grant permission to reinterpret foreign bits in a guessed order. */
-    if (hint & SWAP_AMBIGUOUS) hint = 0;
-    for (unsigned i = 0; i < 3; ++i) {
-        uint32_t good, last, variant = layouts[i] | a->page;
-        if (hint && variant != hint) continue;
-        a->bitmap_xor = masks[i];
-        if (!bitmap_geometry(a, &last, &good)) continue;
-        if (selected) {
-            /* No producer field distinguishes these interpretations. A caller
-             * may use its known producer as a hint. Recognition alone never
-             * grants authority to interpret or mutate an ambiguous bitmap. */
-            if (!recognition) return IFS_FS_UNSUPPORTED;
-            a->variant = SWAP_V0 | SWAP_AMBIGUOUS | a->page;
-            return IFS_FS_OK;
-        }
-        selected = variant;
-        chosen_xor = masks[i];
-        a->last = last;
-        a->bad_count = last - good;
-    }
-    if (!selected) return IFS_FS_CORRUPT;
-    a->bitmap_xor = chosen_xor;
-    a->variant = selected;
-    return IFS_FS_OK;
-}
-
 /* Validate the stable primary body or the undo body using exactly the same
  * parser as ordinary media. No caller receives a private recovery interface. */
 int swap_validate_pending(const IfsFsMediaTargetV2 *t, uint32_t page, const uint8_t *magic)
@@ -163,11 +91,9 @@ int swap_validate_pending(const IfsFsMediaTargetV2 *t, uint32_t page, const uint
     if (!a.header) return IFS_FS_NO_MEMORY;
     int rc = ifs_fs_host_read_bytes_v2(a.host, offset, a.header, page);
     if (rc == IFS_FS_OK) {
-        if (!memcmp(magic+5, current_magic+5, 5)) {
             rc = parse_current(&a);
             if (rc == IFS_FS_OK && t->variant && t->variant != page && t->variant != a.variant)
                 rc = IFS_FS_NOT_FOUND;
-        } else rc = parse_bitmap(&a, t->variant, 0);
     }
     swap_close(&a);
     return rc;
@@ -185,6 +111,7 @@ void swap_close(SwapArea *a)
 static int load_area(const IfsFsMediaTargetV2 *t, SwapArea *a, int writable,
                      int repairable, int recognition, int acquire)
 {
+    (void)recognition;
     memset(a, 0, sizeof(*a));
     if (!t || !ifs_fs_host_v2_valid(t->host)) return IFS_FS_INVALID;
     a->host = t->host;
@@ -215,14 +142,9 @@ static int load_area(const IfsFsMediaTargetV2 *t, SwapArea *a, int writable,
         rc = IFS_FS_NOT_FOUND;
         if (t->variant && (t->variant & ~SWAP_LAYOUT_BITS) != a->page) continue;
         if (swap_pending(magic)) { rc = IFS_FS_CORRUPT; break; }
-        if (!memcmp(magic, current_magic, SWAP_MAGIC)) {
-            if (t->variant & SWAP_V0) break;
-            rc = parse_current(a);
-        }
-        else if (!memcmp(magic, legacy_magic, SWAP_MAGIC)) {
-            if (t->variant && !(t->variant & SWAP_V0)) break;
-            rc = parse_bitmap(a, t->variant, recognition);
-        } else continue;
+        if (!memcmp(magic, legacy_magic, SWAP_MAGIC)) break;
+        if (memcmp(magic, current_magic, SWAP_MAGIC)) continue;
+        rc = parse_current(a);
         if (rc == IFS_FS_OK && t->variant && !(t->variant & SWAP_AMBIGUOUS) &&
             t->variant != a->variant &&
             /* The original probe reports page size for either v1 byte order. */
@@ -264,7 +186,6 @@ int swap_probe(const IfsFsHostRuntimeV2 *host, uint32_t *variant)
 static int format_excludes(const SwapArea *a, uint32_t slot)
 {
     if (!slot) return 0;
-    if (a->variant & SWAP_V0) return !swap_available(a, slot);
     for (uint32_t i = 0; i < a->bad_count; ++i)
         if (swap_word(a, a->header + SWAP_TABLE + 4u * i) == slot) return 1;
     return 0;
@@ -310,21 +231,15 @@ static int screen_pages(SwapArea *a, uint64_t slots, uint8_t *buffer)
             rc = ifs_fs_host_read_bytes_v2(a->host, n * a->page, buffer, a->page);
         }
         if (rc == IFS_FS_OK) {
-            if (n && (!(a->variant & SWAP_V0) || swap_available(a, (uint32_t)n))) ++usable;
+            if (n) ++usable;
             continue;
         }
         if (rc != IFS_FS_IO_ERROR || !n) return rc;
-        if (a->variant & SWAP_V0) {
-            /* A v0 bitmap encodes length by its highest usable page. */
-            if (n + 1 == slots) return IFS_FS_NO_SPACE;
-            swap_bit(a, (uint32_t)n, 0);
-        } else {
             if (a->bad_count >= (a->page - SWAP_TABLE - SWAP_MAGIC) / 4u)
                 return IFS_FS_NO_SPACE;
             swap_store(a, a->header + SWAP_TABLE + 4u * a->bad_count++, (uint32_t)n);
-        }
     }
-    if (!(a->variant & SWAP_V0)) swap_store(a, a->header + 1032, a->bad_count);
+    swap_store(a, a->header + 1032, a->bad_count);
     return usable ? IFS_FS_OK : IFS_FS_NO_SPACE;
 }
 
@@ -370,23 +285,11 @@ static int format_held(const IfsFsHostRuntimeV2 *h, uint32_t variant, const char
     size_t len = 0;
     while (len <= SWAP_LABEL_BYTES && label[len]) ++len;
     if (len > SWAP_LABEL_BYTES) return IFS_FS_INVALID;
-    if ((variant & SWAP_V0) && (len || slots > swap_bitmap_limit(&a))) return IFS_FS_UNSUPPORTED;
     a.header = h->allocate(h->context, a.page);
     if (!a.header) return IFS_FS_NO_MEMORY;
     memset(a.header, 0, a.page);
     int rc = IFS_FS_OK;
-    if (variant & SWAP_V0) {
-        a.bitmap_xor = variant & SWAP_BE64 ? 7 : variant & SWAP_BE32 ? 3 : 0;
-        for (uint32_t n=1; n < slots; ++n) swap_bit(&a, n, 1);
-        /* The v0 length is inferred from the highest set bit. On a
-         * big-endian partial final word some bits coincide with the
-         * signature. Never publish a shorter layout as the requested one. */
-        if (!swap_available(&a, (uint32_t)(slots-1))) {
-            rc = IFS_FS_UNSUPPORTED;
-            goto done;
-        }
-        memcpy(a.header + a.page - SWAP_MAGIC, legacy_magic, SWAP_MAGIC);
-    } else {
+    {
         /* Modern Linux reserves the first KiB for disklabels/boot loaders.
          * Leave it intact except when explicitly reformatting a resume image. */
         rc = ifs_fs_host_read_bytes_v2(h, 0, a.header, 1024);

@@ -27,40 +27,28 @@ static const IfsFsVolumeIdentityOpsV2 volume = {
     },
     .set_uuid = swap_uuid
 };
-/* The format does not encode the producer's word order in a v0 bitmap.
- * That ambiguity is an expected probe result even after a known formatter
- * created it. Preserve the input variant for an explicit subsequent inspect. */
+/* Both v1 byte orders probe as the native page size. */
 static int format_choice(uint32_t index, IfsFsFormatChoiceV2 *choice)
 {
     static const struct { uint32_t bits; const char *name; } layouts[] = {
         {0, "v1 little-endian"}, {SWAP_BIG, "v1 big-endian"},
-        {SWAP_V0, "v0 little-endian"}, {SWAP_V0 | SWAP_BE32, "v0 big-endian 32-bit"},
-        {SWAP_V0 | SWAP_BE64, "v0 big-endian 64-bit"}
+    
     };
     if (!choice || choice->structure_bytes < sizeof(*choice)) return IFS_FS_INVALID;
     if (index >= 5 * (sizeof(layouts) / sizeof(layouts[0]))) return IFS_FS_END;
     uint32_t layout = index / 5;
     uint32_t page = SWAP_MIN_PAGE << (index % 5);
     uint32_t variant = layouts[layout].bits | page;
-    uint64_t units = variant & SWAP_V0 ? (uint64_t)(page - SWAP_MAGIC) * 8 :
-                                        (uint64_t)UINT32_MAX + 1;
-    /* A host partition may include a final incomplete page. The bitmap's
-     * highest bit is not addressable at every intermediate BE geometry. The
-     * formatter rejects these geometries before writing. */
-    if (variant & SWAP_V0) {
-        uint32_t byte_xor = variant & SWAP_BE64 ? 7u : variant & SWAP_BE32 ? 3u : 0u;
-        while (swap_bitmap_byte((uint32_t)(units - 1), byte_xor) >= page - SWAP_MAGIC)
-            units -= 8;
-    }
+    uint64_t units = (uint64_t)UINT32_MAX + 1;
     uint64_t capacity = units * page;
     uint64_t recommended = UINT64_C(2) * 1024 * 1024 * 1024;
     if (capacity < recommended) recommended = capacity;
     *choice = (IfsFsFormatChoiceV2){
         .structure_bytes = sizeof(*choice), .supported_format_flags = IFS_FS_FORMAT_SCAN_BAD_UNITS,
-        .alternate_probe_variant = variant & SWAP_V0 ? SWAP_V0 | SWAP_AMBIGUOUS | page : page,
+        .alternate_probe_variant = page,
         .profile = {
             .structure_bytes = sizeof(IfsFsFormatProfileV2),
-            .flags = variant & SWAP_V0 ? 0 : IFS_FS_FORMAT_ACCEPTS_LABEL,
+            .flags = IFS_FS_FORMAT_ACCEPTS_LABEL,
             .format_variant = variant, .probe_variant = variant & ~SWAP_BIG,
             .exact_block_bytes = page, .layout = IFS_FS_LAYOUT_NO_NAMESPACE,
             .minimum_bytes = (uint64_t)page * 2, .recommended_bytes = recommended,

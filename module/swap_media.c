@@ -37,9 +37,7 @@ int swap_inspect(const IfsFsMediaTargetV2 *target, IfsFsMediaInfoV2 *info)
         info->flags |= IFS_FS_MEDIA_HAS_FREE;
         info->free_bytes = info->usable_bytes;
     }
-    if (a.variant & SWAP_V0) {
-        info->byte_order = a.bitmap_xor ? IFS_FS_MEDIA_ORDER_BIG : IFS_FS_MEDIA_ORDER_LITTLE;
-    } else {
+    {
         info->byte_order = a.variant & SWAP_BIG ? IFS_FS_MEDIA_ORDER_BIG : IFS_FS_MEDIA_ORDER_LITTLE;
         const uint8_t *label = a.header + SWAP_LABEL;
         while (info->label_bytes < SWAP_LABEL_BYTES && label[info->label_bytes])
@@ -54,9 +52,7 @@ int swap_inspect(const IfsFsMediaTargetV2 *target, IfsFsMediaInfoV2 *info)
     return IFS_FS_OK;
 }
 
-/* Return an entire equal-state run without walking a v1 extent page by page.
- * A header-only virtual host can represent the maximum 2^32-page area. A
- * v0 bitmap is bounded to one on-media page irrespective of container size. */
+/* Find a complete run using the sorted bad page index. */
 static IfsFsAllocationRangeV2 range_at(const SwapArea *a, uint64_t at)
 {
     uint64_t end;
@@ -67,10 +63,7 @@ static IfsFsAllocationRangeV2 range_at(const SwapArea *a, uint64_t at)
         uint32_t n = (uint32_t)(at / a->page);
         uint64_t next = (uint64_t)n + 1;
         int usable;
-        if (a->variant & SWAP_V0) {
-            usable = swap_available(a, n);
-            while (next <= a->last && swap_available(a, (uint32_t)next) == usable) ++next;
-        } else {
+        {
             uint32_t pos = lower_bound(a->bad, a->bad_count, n);
             usable = pos == a->bad_count || a->bad[pos] != n;
             if (usable) next = pos == a->bad_count ? (uint64_t)a->last + 1 : a->bad[pos];
@@ -148,8 +141,7 @@ int swap_label(const IfsFsMediaTargetV2 *t, const uint8_t *label, uint32_t bytes
     uint8_t *before;
     int rc = begin(t, &a, &before, 0);
     if (rc != IFS_FS_OK) return rc;
-    if (a.variant & SWAP_V0) rc = IFS_FS_UNSUPPORTED;
-    else {
+    {
         memset(a.header + SWAP_LABEL, 0, SWAP_LABEL_BYTES);
         if (bytes) memcpy(a.header + SWAP_LABEL, label, bytes);
     }
@@ -166,8 +158,7 @@ int swap_uuid(const IfsFsMediaTargetV2 *t, const uint8_t uuid[16])
     uint8_t *before;
     int rc = begin(t, &a, &before, 0);
     if (rc != IFS_FS_OK) return rc;
-    if (a.variant & SWAP_V0) rc = IFS_FS_UNSUPPORTED;
-    else memcpy(a.header + SWAP_UUID, uuid, 16);
+    memcpy(a.header + SWAP_UUID, uuid, 16);
     return finish(&a, before, rc);
 }
 
@@ -216,18 +207,7 @@ int swap_resize(const IfsFsMediaTargetV2 *t, uint64_t bytes)
         return finish(&a, before, IFS_FS_INVALID);
     uint32_t last = (uint32_t)(count-1);
     if (last == a.last) return finish(&a, before, IFS_FS_OK);
-    if (a.variant & SWAP_V0) {
-        if (count > swap_bitmap_limit(&a)) return finish(&a, before, IFS_FS_NO_SPACE);
-        /* v0 has no explicit length field. A clear final bit describes a
-         * shorter managed area. Never turn a known interior bad slot good
-         * merely to make a requested shrink appear successful. */
-        if (last < a.last && !swap_available(&a, last))
-            return finish(&a, before, IFS_FS_UNSUPPORTED);
-        uint32_t first = last < a.last ? last+1 : a.last+1;
-        uint32_t end = last < a.last ? a.last : last;
-        for (uint32_t n = first; n <= end; ++n) swap_bit(&a, n, last > a.last);
-        if (!swap_available(&a, last)) rc = IFS_FS_UNSUPPORTED;
-    } else {
+    {
         if (last < a.last) {
             uint32_t keep = lower_bound(a.bad, a.bad_count, last+1);
             if (keep >= last) return finish(&a, before, IFS_FS_NO_SPACE);
@@ -251,22 +231,11 @@ int swap_retire(const IfsFsMediaTargetV2 *t, uint64_t at, uint64_t bytes)
     int rc = begin(t, &a, &before, 0);
     if (rc != IFS_FS_OK) return rc;
     uint64_t bound = managed(&a);
-    if (a.variant & SWAP_V0) {
-        uint64_t limit = (uint64_t)swap_bitmap_limit(&a) * a.page;
-        bound = limit < a.host->volume_bytes ? limit : a.host->volume_bytes;
-    }
     if (!bytes || !at || at % a.page || bytes % a.page || at > bound || bytes > bound-at)
         return finish(&a, before, IFS_FS_INVALID);
     uint32_t first = (uint32_t)(at / a.page);
     uint64_t end = (at+bytes)/a.page;
-    if (a.variant & SWAP_V0) {
-        uint32_t removed = 0;
-        for (uint32_t n = first; n < end; ++n) {
-            removed += (uint32_t)swap_available(&a, n);
-            swap_bit(&a, n, 0);
-        }
-        if (removed == a.last-a.bad_count) rc = IFS_FS_NO_SPACE;
-    } else {
+    {
         uint32_t lo = lower_bound(a.bad, a.bad_count, first);
         uint32_t hi = end > UINT32_MAX ? a.bad_count : lower_bound(a.bad, a.bad_count, (uint32_t)end);
         uint64_t added = end-first - (hi-lo);

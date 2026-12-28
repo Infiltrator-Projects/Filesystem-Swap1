@@ -285,12 +285,12 @@ int main(int argc,char **argv)
     MUST(media && media->media_capabilities==IFS_FS_MEDIA_ALL && core->header.capabilities==IFS_FS_CORE_PROBE);
     if (argc==5) foreign(argv[2],(uint32_t)strtoul(argv[3],NULL,10),(uint32_t)strtoul(argv[4],NULL,10));
     else {
-        uint32_t layouts[]={0,BIG,V0,V0|BE32,V0|BE64};
+        uint32_t layouts[]={0,BIG};
         for (uint32_t page=4096;page<=65536;page*=2)
-            for (unsigned j=0;j<5;++j) exercise_layout(page|layouts[j],512);
+            for (unsigned j=0;j<2;++j) { exercise_layout(page|layouts[j],512); exercise_layout(page|layouts[j],4096); }
         cold_recovery(4096,512); cold_recovery(BIG|4096,8192);
-        cold_recovery(V0|4096,4096);
-        uint32_t variants[]={4096,BIG|8192,V0|BE32|4096,V0|BE64|8192};
+        cold_recovery(4096,4096);
+        uint32_t variants[]={4096,BIG|8192,BIG|4096,8192};
         pthread_t threads[4];
         for (unsigned i=0;i<4;++i) MUST(!pthread_create(&threads[i],NULL,thread_work,&variants[i]));
         for (unsigned i=0;i<4;++i) MUST(!pthread_join(threads[i],NULL));

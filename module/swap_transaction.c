@@ -15,7 +15,7 @@ static const uint8_t backup_magic[] = "SUndo1";
 int swap_pending(const uint8_t *magic)
 {
     return (magic[0] == STABLE || magic[0] == UNDO) &&
-           (!memcmp(magic+5, v0_magic+5, 5) || !memcmp(magic+5, v1_magic+5, 5));
+           !memcmp(magic+5, v1_magic+5, 5);
 }
 
 static int write_durable(const IfsFsHostRuntimeV2 *h, uint64_t at, const void *p, uint32_t n)
@@ -63,7 +63,7 @@ static int sign_stable(const IfsFsHostRuntimeV2 *h, uint32_t page, const uint8_t
 
 static int recover_at(const IfsFsHostRuntimeV2 *h, uint32_t page, const uint8_t *magic)
 {
-    const uint8_t *native = !memcmp(magic+5, v1_magic+5, 5) ? v1_magic : v0_magic;
+    const uint8_t *native = v1_magic;
     if (magic[0] == STABLE) return sign_stable(h, page, native);
     uint32_t slot = infiltratr_load_le32(magic+1);
     if (!slot || (uint64_t)slot >= h->volume_bytes/page) return IFS_FS_CORRUPT;
@@ -110,8 +110,6 @@ int swap_recover_pending(const IfsFsMediaTargetV2 *t, uint64_t *recovered)
         if (!memcmp(magic,v0_magic,SWAP_MAGIC) || !memcmp(magic,v1_magic,SWAP_MAGIC))
             return IFS_FS_CORRUPT;
         if (!swap_pending(magic)) continue;
-        if (t->variant && ((t->variant & SWAP_V0) != 0) != (!memcmp(magic+5,v0_magic+5,5)))
-            return IFS_FS_NOT_FOUND;
         /* A stable marker can also be a coincidental byte sequence on other
          * media. Validate the complete body against its restored native magic
          * before signing, via the parser shared with ordinary media. */
@@ -124,18 +122,9 @@ int swap_recover_pending(const IfsFsMediaTargetV2 *t, uint64_t *recovered)
     return IFS_FS_CORRUPT;
 }
 
-/* Select a page usable in BOTH snapshots. We never borrow a newly retired,
- * truncated or previously bad page. For v1, the union of the two bounded
- * bad-page lists cannot cover more than their combined entry count. */
+/* Borrow only a page usable in both snapshots. */
 static uint32_t select_slot(const SwapArea *a, const uint8_t *before, uint8_t *scratch)
 {
-    if (a->variant & SWAP_V0) {
-        SwapArea original = *a;
-        original.header = (uint8_t *)before;
-        for (uint32_t n=1; n <= a->last; ++n)
-            if (swap_available(&original,n) && swap_available(a,n)) return n;
-        return 0;
-    }
     uint32_t current_bad = swap_word(a, a->header+1032);
     uint32_t limit = a->bad_count + current_bad + 1;
     uint32_t last = swap_word(a, a->header+1028);
