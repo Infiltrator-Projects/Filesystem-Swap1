@@ -11,7 +11,7 @@ asset=infiltrator-filesystem-fat32_0.1.17_amd64.deb
 curl -fsSL --retry 3 "https://github.com/Infiltrator-Projects/Filesystem-FAT32/releases/download/v0.1.17/$asset" -o "$work/$asset"
 printf '%s  %s\n' f8db80caa384755028d2eb1d1c9b4a704bda82fc700d3f155119a3a77769c16f "$work/$asset" | sha256sum -c -
 dpkg-deb -x "$work/$asset" "$work/fat32"
-"$validator" "$work/fat32/System/Filesystems/FAT32.so"
+"$validator" "$work/fat32/System/Libraries/Filesystems/FAT32.so"
 for module in "$@"; do
     test -s "$module"
     status=0

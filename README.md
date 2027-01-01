@@ -44,6 +44,6 @@ The single public entry point is `infiltrator_filesystem_api_v2`. Files discover
 
 ## Installation and source
 
-CMake installs the shared object at `/System/Filesystems/SWAP.so` and the illustrated technical manual at `/System/Resources/Documentation/Filesystem-Swap.pdf`. The repository contains the portable amd64 DEB and native RUN build paths. Qualification and release of the new implementation are pending the organisation-wide testing pass.
+CMake installs the shared object at `/System/Libraries/Filesystems/Swap 1.so` and the illustrated technical manual at `/System/Resources/Manuals/Filesystems/Swap 1.pdf`. The repository contains the portable amd64 DEB and native RUN build paths. Qualification and release of the new implementation are pending the organisation-wide testing pass.
 
 [Technical manual](docs/Swap.pdf) · [Editable reference](docs/Swap-TECHNICAL-REFERENCE.md) · [Provider source](module/swap_module.c) · [Migration record](MIGRATION_STATUS.md) · [Historical qualification](https://github.com/Infiltrator-Projects/Filesystem-Swap/actions/runs/45520126664)
